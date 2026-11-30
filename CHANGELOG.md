@@ -4,6 +4,13 @@ Jede Version bekommt hier einen Abschnitt `## x.y.z – Datum`. Wird die Version
 `manifest.json` erhöht und nach `main` gepusht, legt GitHub automatisch ein Release mit
 diesem Abschnitt als Beschreibung an (HACS zeigt ihn beim Update an).
 
+## 0.12.4 – 2026-11-30
+
+- **Kombinierte Außentemperatur liegt immer zwischen Fühler und DWD.** Der Fühler wird je Tagesstunde um seine
+  gelernte Abweichung korrigiert. Misst er an einem Tag weniger zu warm als üblich (z. B. gelernt +1,3 K, heute nur
+  +0,9 K), lag der Mittelwert bisher unter beiden Messwerten (Fühler 0,5 °C, DWD −0,4 °C, kombiniert −0,6 °C). Jetzt
+  wird der kombinierte Wert auf den Bereich zwischen den beiden aktuellen Messwerten begrenzt.
+
 ## 0.12.3 – 2026-11-20
 
 - **Nicht mehr „ein bisschen zu warm“.** Bisher galt alles bis 0,3 K über dem Soll als in Ordnung und kostete den

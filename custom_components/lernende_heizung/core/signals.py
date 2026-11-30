@@ -35,7 +35,13 @@ class OutdoorFusion:
                 self.bias[hour] += a * (e - self.bias[hour])
                 self.count[hour] = c + 1
             corr = local - self.bias[hour]
-            self.last = 0.5 * weather + 0.5 * corr if self.count[hour] >= 10 else weather
+            if self.count[hour] >= 10:
+                # Nie außerhalb dessen, was die beiden Quellen gerade tatsächlich anzeigen: Misst der Fühler
+                # heute weniger zu warm als gelernt, landete der Mittelwert sonst unter beiden Werten.
+                fused = 0.5 * weather + 0.5 * corr
+                self.last = min(max(fused, min(weather, local)), max(weather, local))
+            else:
+                self.last = weather
         elif weather is not None:
             self.last = weather
         elif local is not None:

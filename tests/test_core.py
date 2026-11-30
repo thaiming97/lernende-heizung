@@ -577,6 +577,16 @@ def test_outdoor_fusion_learns_bias():
     assert abs(f.update(3, None, 4.5) - 2.0) < 0.1
 
 
+def test_outdoor_fusion_stays_between_sources():
+    # gelernt: Fühler +1,3 K zu warm; heute nur +0,9 K → Mittel wäre −0,6, also kälter als beide Quellen
+    f = OutdoorFusion()
+    for _ in range(40):
+        f.update(4, 0.0, 1.3)
+    assert abs(f.update(4, -0.4, 0.5) - (-0.4)) < 1e-9
+    # umgekehrt: Fühler heute viel wärmer als gelernt → nie wärmer als der Fühler selbst
+    assert -0.4 <= f.update(4, -0.4, 3.0) <= 3.0
+
+
 def test_room_filter_replaces_sun_spike():
     flt = RoomSensorFilter()
     ts = 0.0
