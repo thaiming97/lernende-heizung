@@ -9,6 +9,8 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install pytest-homeassistant-custom-component numpy
+      # Die Testumgebung zieht sonst die neueste habluetooth, die nicht zu dieser HA-Version passt
+      - run: pip install "$(grep '^habluetooth==' "$(python -c 'import homeassistant, os; print(os.path.dirname(homeassistant.__file__))')/package_constraints.txt")"
       - run: pytest -q
   hassfest:
     runs-on: ubuntu-latest
