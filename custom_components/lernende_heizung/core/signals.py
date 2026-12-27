@@ -21,35 +21,81 @@ import statistics
 # ----------------------------------------------------------------------------- Außen
 @dataclass
 class OutdoorFusion:
+    """Mittel aus Wetterdienst und lokalem Fühler (um seinen üblichen Versatz je Tagesstunde korrigiert).
+
+    Ein kaputter Fühler darf nicht mitreden: Im Dez. 2026 driftete er in zwei Wochen auf −11 K weg, und der Versatz
+    lernte einfach mit. Nach Tausch oder Reparatur wäre die Außentemperatur dann tagelang mehrere K zu warm gewesen.
+    Deshalb: weicht er im Mittel mehr als SUSPECT_K vom Wetterdienst ab, zählt er nicht, der gelernte Versatz wird
+    verworfen – und erst wenn er wieder passt (OK_K), wird neu gelernt."""
+
     bias: list[float] = field(default_factory=lambda: [0.0] * 24)
     count: list[int] = field(default_factory=lambda: [0] * 24)
     alpha: float = 0.05
     last: float | None = None
+    dev: float = 0.0  # mittlere Abweichung Fühler − Wetterdienst (Zeitkonstante ~12 h)
+    dev_n: int = 0
+    suspect: bool = False  # Fühler gilt als defekt
+
+    SUSPECT_K = 5.0
+    OK_K = 3.0
+    OUTLIER_K = 6.0  # einzelner Messwert so weit daneben: zählt nicht
+    DEV_N = 144  # Takte à 5 min
 
     def update(self, hour: int, weather: float | None, local: float | None) -> float | None:
         if weather is not None and local is not None:
             e = local - weather
-            if abs(e) < 15:
-                c = self.count[hour]
-                a = max(self.alpha, 1.0 / (c + 1))
-                self.bias[hour] += a * (e - self.bias[hour])
-                self.count[hour] = c + 1
+            self._judge(e)
+            if self.suspect or abs(e) > self.OUTLIER_K:
+                self.last = weather
+                return self.last
+            c = self.count[hour]
+            a = max(self.alpha, 1.0 / (c + 1))
+            self.bias[hour] += a * (e - self.bias[hour])
+            self.count[hour] = c + 1
             corr = local - self.bias[hour]
-            self.last = 0.5 * weather + 0.5 * corr if self.count[hour] >= 10 else weather
+            if self.count[hour] >= 10:
+                # Nie außerhalb dessen, was die beiden Quellen gerade tatsächlich anzeigen: Misst der Fühler
+                # heute weniger zu warm als gelernt, landete der Mittelwert sonst unter beiden Werten.
+                fused = 0.5 * weather + 0.5 * corr
+                self.last = min(max(fused, min(weather, local)), max(weather, local))
+            else:
+                self.last = weather
         elif weather is not None:
             self.last = weather
-        elif local is not None:
+        elif local is not None and not (self.suspect and self.last is not None):  # defekt: letzter Wert bleibt
             self.last = local - (self.bias[hour] if self.count[hour] >= 10 else 0.0)
         return self.last
 
+    def _judge(self, e: float) -> None:
+        self.dev_n += 1
+        self.dev += max(1.0 / self.DEV_N, 1.0 / self.dev_n) * (max(-15.0, min(15.0, e)) - self.dev)
+        if self.suspect:
+            self.suspect = abs(self.dev) > self.OK_K
+        elif abs(self.dev) > self.SUSPECT_K and self.dev_n >= 12:  # nicht aus den ersten Messwerten urteilen
+            self._drop()
+
+    def _drop(self) -> None:
+        self.suspect = True
+        self.bias, self.count = [0.0] * 24, [0] * 24
+
     def export(self) -> dict:
-        return {"bias": self.bias, "count": self.count}
+        return {"bias": self.bias, "count": self.count, "dev": self.dev, "dev_n": self.dev_n, "suspect": self.suspect}
 
     def restore(self, raw: dict) -> None:
         b, c = raw.get("bias"), raw.get("count")
         if isinstance(b, list) and isinstance(c, list) and len(b) == 24 == len(c):
             self.bias = [float(x) for x in b]
             self.count = [int(x) for x in c]
+        dev, n = raw.get("dev"), raw.get("dev_n")
+        if isinstance(dev, (int, float)) and math.isfinite(dev) and isinstance(n, int):
+            self.dev, self.dev_n, self.suspect = float(dev), n, raw.get("suspect") is True
+            return
+        # Stand bis 0.12.3: Die mittlere Abweichung steckt im gelernten Versatz
+        known = [x for x, k in zip(self.bias, self.count) if k >= 10]
+        if known:
+            self.dev, self.dev_n = sum(known) / len(known), self.DEV_N
+            if abs(self.dev) > self.SUSPECT_K:
+                self._drop()
 
 
 # ----------------------------------------------------------------------------- Sonne
@@ -143,10 +189,15 @@ class RoomSensorFilter:
     Nach dem Lüften (oder beim Duschen) wird die Luft ganz echt schnell wieder warm – das darf
     nicht als Spitze festgehalten werden, sonst heizt der Regler gegen einen Phantom-Einbruch.
     Ohne Sonne ist ein großer Abstand zum Zweitsensor dessen Störung (Küche beim Kochen/Lüften),
-    dann gilt der Hauptsensor, und der übliche Abstand lernt nur aus ruhigen Zeiten."""
+    dann gilt der Hauptsensor, und der übliche Abstand lernt nur aus ruhigen Zeiten.
+
+    Ein Sprung um mehr als max_jump gilt auch ohne Sonne erst, wenn er sich hält (live 23.12.2026: SEN54 für ~2 min
+    auf 26,6 statt 21,9 °C – die Störgröße lief davon an den Anschlag und brauchte Stunden zurück)."""
 
     max_rise_kph: float = 1.5  # schneller kann der Raum nicht wärmer werden
     max_offset: float = 1.0  # K Abweichung zum Zweitsensor
+    max_jump: float = 1.5  # K von einem Takt zum nächsten: Messfehler, solange es sich nicht bestätigt
+    jump_hold_s: float = 720.0  # so lange (zwei Takte) wird auf die Bestätigung gewartet
     offset: float = 0.0  # gelernter üblicher Abstand Haupt − Zweitsensor
     n: int = 0
     last_ok: float | None = None
@@ -172,6 +223,9 @@ class RoomSensorFilter:
         if sun and not settling and self.last_ok is not None and self.last_ts is not None:
             dt = (ts - self.last_ts) / 3600.0
             if 0 < dt < 1 and primary - self.last_ok > self.max_rise_kph * dt + 0.3:
+                spike = True
+        if not settling and self.last_ok is not None and self.last_ts is not None:
+            if 0 < ts - self.last_ts <= self.jump_hold_s and abs(primary - self.last_ok) > self.max_jump:
                 spike = True
         self.disturbed = spike
         if spike:

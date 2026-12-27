@@ -34,6 +34,7 @@ class ZoneSensorDesc(SensorEntityDescription):
 @dataclass(frozen=True, kw_only=True)
 class HubSensorDesc(SensorEntityDescription):
     value: Callable[[HeatingCoordinator], object]
+    attrs: Callable[[HeatingCoordinator], dict | None] = lambda c: None
 
 
 def _plan_temp(z: Zone, hours: float):
@@ -108,7 +109,8 @@ ZONE_SENSORS: tuple[ZoneSensorDesc, ...] = (
 
 HUB_SENSORS: tuple[HubSensorDesc, ...] = (
     HubSensorDesc(key="outdoor", device_class=SensorDeviceClass.TEMPERATURE, native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-                  state_class=SensorStateClass.MEASUREMENT, value=lambda c: None if c.t_out is None else round(c.t_out, 1)),
+                  state_class=SensorStateClass.MEASUREMENT, value=lambda c: None if c.t_out is None else round(c.t_out, 1),
+                  attrs=lambda c: c.outdoor_attrs()),
     HubSensorDesc(key="sun", device_class=SensorDeviceClass.IRRADIANCE, native_unit_of_measurement="W/m²",
                   state_class=SensorStateClass.MEASUREMENT, value=lambda c: round(1000 * c.sun_ghi)),
 )
@@ -147,6 +149,10 @@ class HubSensor(HubEntity, SensorEntity):
     @property
     def native_value(self):
         return self.entity_description.value(self.coordinator)
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        return self.entity_description.attrs(self.coordinator)
 
 
 class ExplainSensor(ZoneEntity, SensorEntity):

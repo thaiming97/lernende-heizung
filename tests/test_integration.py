@@ -497,6 +497,31 @@ async def test_cold_pipe_pauses_learning(hass: HomeAssistant, freezer) -> None:
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_broken_outdoor_sensor_is_ignored_and_shown(hass: HomeAssistant, freezer) -> None:
+    """Live Dez. 2026: Außenfühler −5,7 °C, Wetterdienst +5,6 °C – der Versatz hatte −10 K gelernt."""
+    async_mock_service(hass, "number", "set_value")
+    _trv(hass, "bad")
+    hass.states.async_set("sensor.bad_temp", "20.0", {"unit_of_measurement": "°C", "device_class": "temperature"})
+    hass.states.async_set("binary_sensor.fenster_bad", "off")
+    hass.states.async_set("sensor.garten", "-5.7", {"unit_of_measurement": "°C", "device_class": "temperature"})
+    hass.states.async_set("weather.dwd", "cloudy", {"temperature": 5.6})
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=DOMAIN, data={
+        CONF_ZONES: [ZONE], "outdoor_sensor": "sensor.garten", "weather_entity": "weather.dwd"})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coord = entry.runtime_data
+    coord.fusion.restore({"bias": [-9.7] * 24, "count": [1150] * 24})  # Stand aus 0.12.3
+    freezer.tick(timedelta(minutes=5))
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    st = hass.states.get("sensor.aussentemperatur_lh")
+    assert float(st.state) == 5.6
+    assert st.attributes["aussenfuehler"] == -5.7
+    assert st.attributes["aussenfuehler_status"].startswith("zählt nicht")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_preset_ends_manual_heat_mode(hass: HomeAssistant) -> None:
     """Im Modus „Heizen“ hatte die Wahl Komfort/Eco/Weg keine Wirkung – jetzt geht es zurück auf Automatik."""
     async_mock_service(hass, "number", "set_value")

@@ -577,6 +577,71 @@ def test_outdoor_fusion_learns_bias():
     assert abs(f.update(3, None, 4.5) - 2.0) < 0.1
 
 
+def test_outdoor_fusion_stays_between_sources():
+    # gelernt: Fühler +1,3 K zu warm; heute nur +0,9 K → Mittel wäre −0,6, also kälter als beide Quellen
+    f = OutdoorFusion()
+    for _ in range(40):
+        f.update(4, 0.0, 1.3)
+    assert abs(f.update(4, -0.4, 0.5) - (-0.4)) < 1e-9
+    # umgekehrt: Fühler heute viel wärmer als gelernt → nie wärmer als der Fühler selbst
+    assert -0.4 <= f.update(4, -0.4, 3.0) <= 3.0
+
+
+def test_outdoor_fusion_ignores_broken_sensor():
+    # Live Dez. 2026: Der Außenfühler driftete in zwei Wochen auf −11 K weg, der gelernte Versatz lief mit
+    f = OutdoorFusion()
+    for k in range(20 * 288):
+        f.update((k // 12) % 24, 5.0, 6.0)
+    assert not f.suspect
+    for k in range(14 * 288):
+        f.update((k // 12) % 24, 5.0, 6.0 - 12.0 * k / (14 * 288))
+    assert f.suspect
+    assert f.update(3, 5.0, -6.0) == 5.0  # nur noch der Wetterdienst zählt
+    assert f.update(3, None, -6.0) == 5.0  # auch wenn er kurz fehlt: letzter Wert statt des kaputten Fühlers
+    # Fühler getauscht: zählt nach gut einem Tag wieder, und in der Zwischenzeit stimmt der Wert
+    vals = [f.update((k // 12) % 24, 5.0, 6.5) for k in range(4 * 288)]
+    assert max(vals) <= 6.5 and min(vals) >= 5.0
+    assert not f.suspect and abs(f.bias[3] - 1.5) < 0.1
+
+
+def test_outdoor_fusion_single_outlier_does_not_count():
+    f = OutdoorFusion()
+    for k in range(3 * 288):
+        f.update((k // 12) % 24, 5.0, 6.0)
+    before = list(f.bias)
+    assert f.update(3, 5.0, -4.0) == 5.0
+    assert f.bias == before and not f.suspect
+
+
+def test_outdoor_fusion_old_state_with_drifted_bias():
+    # Stand von 0.12.3 kennt die mittlere Abweichung nicht – sie steckt im gelernten Versatz (live −10 K)
+    f = OutdoorFusion()
+    f.restore({"bias": [-9.7] * 24, "count": [1150] * 24})
+    assert f.suspect and f.update(8, 5.6, -5.7) == 5.6
+    g = OutdoorFusion()
+    g.restore({"bias": [1.8] * 24, "count": [1150] * 24})
+    assert not g.suspect and g.bias[0] == 1.8
+    h = OutdoorFusion()
+    h.restore(f.export())
+    assert h.suspect
+
+
+def test_room_filter_holds_short_jump_without_sun():
+    # Live 23.12.: SEN54 im Schlafzimmer sprang für ~2 min von 21,9 auf 26,6 °C (keine Sonne, kein Zweitsensor)
+    flt = RoomSensorFilter()
+    for k in range(5):
+        flt.update(k * 300.0, 21.9, None, sun=False)
+    assert flt.update(1500.0, 26.6, None, sun=False) == 21.9 and flt.disturbed
+    assert flt.update(1800.0, 22.1, None, sun=False) == 22.1 and not flt.disturbed
+    # bleibt der neue Wert, gilt er nach spätestens einer Viertelstunde
+    vals = [flt.update(1800.0 + k * 300.0, 25.0, None, sun=False) for k in range(1, 4)]
+    assert vals[0] == 22.1 and vals[-1] == 25.0
+    # beim Lüften darf es schnell gehen
+    air = RoomSensorFilter()
+    air.update(0.0, 22.0, None, sun=False)
+    assert air.update(300.0, 19.0, None, sun=False, settling=True) == 19.0
+
+
 def test_room_filter_replaces_sun_spike():
     flt = RoomSensorFilter()
     ts = 0.0

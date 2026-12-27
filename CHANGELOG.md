@@ -4,6 +4,22 @@ Jede Version bekommt hier einen Abschnitt `## x.y.z – Datum`. Wird die Version
 `manifest.json` erhöht und nach `main` gepusht, legt GitHub automatisch ein Release mit
 diesem Abschnitt als Beschreibung an (HACS zeigt ihn beim Update an).
 
+## 0.12.4 – 2026-12-27
+
+- **Ruhigere Ventile.** Die Ventile pendelten oft zwischen 0 und 100 % hin und her, das kostet Batterie. Der Regler
+  gewichtet Ventilruhe jetzt stärker (4 statt 1). Nachgerechnet mit echten Messdaten bewegen sich die Ventile je nach
+  Raum etwa 15–40 % weniger, die Raumtemperatur bleibt praktisch gleich genau.
+- **Ein defekter Außenfühler zählt nicht mehr.** Weicht er im Mittel mehr als 5 K vom Wetterdienst ab, nimmt die
+  Heizung nur noch den Wetterdienst und vergisst den falsch gelernten Versatz. Passt der Fühler wieder (Tausch, neue
+  Batterie), zählt er nach etwa einem Tag von selbst wieder mit. Der Sensor „Außentemperatur“ zeigt in den Attributen,
+  ob der Fühler gerade zählt.
+- **Kurze Messsprünge am Raumfühler werden ignoriert.** Springt der Wert um mehr als 1,5 K auf einmal, gilt er erst,
+  wenn er sich über mehrere Minuten hält. Beim Lüften bleibt alles wie bisher.
+- **Kombinierte Außentemperatur liegt immer zwischen Fühler und DWD.** Der Fühler wird je Tagesstunde um seine
+  gelernte Abweichung korrigiert. Misst er an einem Tag weniger zu warm als üblich (z. B. gelernt +1,3 K, heute nur
+  +0,9 K), lag der Mittelwert bisher unter beiden Messwerten (Fühler 0,5 °C, DWD −0,4 °C, kombiniert −0,6 °C). Jetzt
+  wird der kombinierte Wert auf den Bereich zwischen den beiden aktuellen Messwerten begrenzt.
+
 ## 0.12.3 – 2026-11-20
 
 - **Nicht mehr „ein bisschen zu warm“.** Bisher galt alles bis 0,3 K über dem Soll als in Ordnung und kostete den

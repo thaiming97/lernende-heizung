@@ -293,6 +293,7 @@ class HeatingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.supply_pipe: float | None = None  # Rohwert des Vorlauffühlers (für die Anzeige)
         self.supply_note: str | None = None  # warum der Fühler gerade zählt bzw. nicht
         self.t_out: float | None = None
+        self.outdoor_local: float | None = None  # Rohwert des eigenen Außenfühlers (für die Anzeige)
         self.t_out_mean24: float | None = None
         self.sun_now: tuple[float, float, float] = (0.0, 0.0, 0.0)
         self.sun_ghi: float = 0.0
@@ -708,7 +709,12 @@ class HeatingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if wid and (wst := self.hass.states.get(wid)) is not None:
             wt = wst.attributes.get("temperature")
             weather_t = float(wt) if isinstance(wt, (int, float)) else None
-        self.t_out = self.fusion.update(local.hour, weather_t, _num(self.hass, opts.get(CONF_OUTDOOR)))
+        was_suspect = self.fusion.suspect
+        self.outdoor_local = _num(self.hass, opts.get(CONF_OUTDOOR))
+        self.t_out = self.fusion.update(local.hour, weather_t, self.outdoor_local)
+        if self.fusion.suspect and not was_suspect:
+            _LOGGER.warning("Außenfühler weicht im Mittel %.1f K vom Wetterdienst ab – zählt nicht, bis er wieder passt",
+                            self.fusion.dev)
         if self.t_out is not None:
             self.t_out_mean24 = self.t_out if self.t_out_mean24 is None else self.t_out_mean24 + (self.t_out - self.t_out_mean24) / 288
         # Sonne (Fassaden Ost/Süd/West)
@@ -1250,6 +1256,19 @@ class HeatingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         t_nbr = sum(others) / len(others) if others else None
         demand = steady_heat_demand(z.controller.params, tgt.setpoint, self.t_out, t_nbr)
         return 1000 * demand * z.controller.params.c_eff_kwh_per_k
+
+    def outdoor_attrs(self) -> dict[str, Any] | None:
+        """Zählt der eigene Außenfühler gerade, und wie weit liegt er vom Wetterdienst weg? (None = keiner eingetragen)"""
+        if not self.opts.get(CONF_OUTDOOR):
+            return None
+        f = self.fusion
+        if self.outdoor_local is None:
+            note = "meldet sich nicht"
+        elif f.suspect:
+            note = f"zählt nicht – weicht im Mittel {f.dev:+.1f} K vom Wetterdienst ab (defekt?)".replace(".", ",")
+        else:
+            note = "zählt"
+        return {"aussenfuehler": self.outdoor_local, "aussenfuehler_status": note, "aussenfuehler_abweichung": round(f.dev, 1)}
 
     def estimated_supply(self) -> float | None:
         """Vorlauf jetzt (Anzeige): gemessen, wenn der Fühler gerade gültig ist, sonst aus der Heizkurve."""
